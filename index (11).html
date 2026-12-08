@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Booksmart | Shop online, order on WhatsApp</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#14335f;--blue:#2356a6;--paper:#f3f6fb;--ink:#18233a;--sun:#ffd23f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Figtree,sans-serif}
+h1,h2,h3{font-family:"Bricolage Grotesque",sans-serif;line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit}
+button{border:0;border-radius:8px;padding:10px 14px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+input,select,textarea{width:100%;padding:11px;border:1px solid #c5d0e0;border-radius:8px;background:#fff}
+header{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--navy);color:#fff}
+header button{background:var(--sun);color:var(--ink)}
+.hero{background:var(--navy);color:#fff;padding:28px 16px 36px;border-bottom:8px solid var(--sun)}
+.hero h1{font-size:clamp(2.2rem,9vw,4rem);max-width:14ch}
+main{max-width:1000px;margin:auto;padding:20px 16px}
+.tools{display:grid;gap:10px;grid-template-columns:2fr 1fr;margin-bottom:20px}
+#grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+article{display:flex;flex-direction:column;gap:6px;background:#fff;border-radius:10px;padding:10px}
+article img,.noimg{width:100%;aspect-ratio:3/4;object-fit:contain;background:#e6ecf5}
+article p{margin:0;font-size:.9rem}
+article button{margin-top:auto}
+.tag{align-self:start;background:var(--sun);padding:0 8px;font-weight:600;font-size:.8rem}
+footer{padding:24px 16px 90px;text-align:center}
+dialog{width:min(480px,100%);max-height:90vh;border:0;border-radius:14px;padding:18px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}
+.row span:first-child{flex:1}
+.stack{display:grid;gap:10px}
+</style>
+</head>
+<body>
+<header><h2>Booksmart</h2><button id="openCart">Cart (<span id="count">0</span>)</button></header>
+<section class="hero"><h1 id="banner">Find it, add it, order on WhatsApp.</h1><p id="delivery"></p></section>
+<main>
+  <div class="tools"><input id="search" type="search" placeholder="Search products" aria-label="Search products"><select id="cat" aria-label="Category"></select></div>
+  <p id="status" role="status">Loading products…</p>
+  <div id="grid"></div>
+</main>
+<footer id="contact"></footer>
+<dialog id="cart">
+  <div class="row"><h2>Your cart</h2><button id="close">Close</button></div>
+  <div id="items"></div>
+  <h3 class="row"><span>Total</span><span id="total"></span></h3>
+  <form id="order" class="stack">
+    <input id="name" required placeholder="Your name" aria-label="Your name">
+    <textarea id="address" placeholder="Delivery address (leave empty to collect)" aria-label="Delivery address"></textarea>
+    <button id="send">Order on WhatsApp</button>
+    <button type="button" disabled>Card payment coming soon</button>
+  </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "https://ifblnhqsypaikzumjpjq.supabase.co";
+const SUPABASE_KEY = "sb_publishable_PgCuaeuCAYnba0j6fT-YBg_GJDnYCtr";
+const $ = id => document.getElementById(id);
+const money = n => "R" + Number(n).toFixed(2);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+let products = [], settings = {}, cart = {};
+try { cart = JSON.parse(localStorage.getItem("bs-cart")) || {}; } catch {}
+
+const find = id => products.find(p => p.id === id);
+const lines = () => Object.entries(cart).map(([id, qty]) => ({ p: find(id), qty })).filter(l => l.p);
+const total = () => lines().reduce((s, l) => s + l.p.price * l.qty, 0);
+
+function setQty(id, qty) {
+  const p = find(id);
+  qty = Math.min(qty, p.stock_qty);
+  if (qty > 0) cart[id] = qty; else delete cart[id];
+  try { localStorage.setItem("bs-cart", JSON.stringify(cart)); } catch {}
+  drawCart();
+}
+
+function drawProducts() {
+  const q = $("search").value.trim().toLowerCase(), c = $("cat").value;
+  const list = products.filter(p =>
+    (!c || (c === "*" ? p.is_special : p.category === c)) &&
+    (p.name + " " + p.category).toLowerCase().includes(q));
+  $("status").textContent = list.length ? "" : "No products found. Try another search or category.";
+  $("grid").innerHTML = list.map(p => `<article>
+    ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" loading="lazy">` : `<div class="noimg"></div>`}
+    ${p.is_special ? `<span class="tag">Special</span>` : ""}
+    <h3>${esc(p.name)}</h3><p>${esc(p.description)}</p><strong>${money(p.price)}</strong>
+    <button data-add="${p.id}" ${p.stock_qty > 0 ? "" : "disabled"}>${p.stock_qty > 0 ? "Add to cart" : "Sold out"}</button>
+  </article>`).join("");
+}
+
+function drawCart() {
+  const l = lines();
+  $("count").textContent = l.reduce((s, x) => s + x.qty, 0);
+  $("total").textContent = money(total());
+  $("send").disabled = !l.length;
+  $("items").innerHTML = l.map(({ p, qty }) => `<div class="row">
+    <span>${esc(p.name)}<br>${money(p.price * qty)}</span>
+    <button data-qty="${p.id}" data-n="${qty - 1}" aria-label="One less">−</button><b>${qty}</b>
+    <button data-qty="${p.id}" data-n="${qty + 1}" aria-label="One more">+</button>
+  </div>`).join("") || "<p>Your cart is empty. Add a product to start your order.</p>";
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.add) setQty(b.dataset.add, (cart[b.dataset.add] || 0) + 1);
+  if (b.dataset.qty) setQty(b.dataset.qty, Number(b.dataset.n));
+});
+$("openCart").onclick = () => $("cart").showModal();
+$("close").onclick = () => $("cart").close();
+$("search").oninput = $("cat").onchange = drawProducts;
+
+$("order").onsubmit = e => {
+  e.preventDefault();
+  let phone = String(settings.whatsapp || "").replace(/\D/g, "");
+  if (phone.startsWith("0")) phone = "27" + phone.slice(1);
+  if (!phone) return alert("WhatsApp ordering isn't set up yet. Please contact the store.");
+  const text = ["Hi Booksmart, I'd like to order:",
+    ...lines().map(l => `${l.qty} x ${l.p.name} = ${money(l.p.price * l.qty)}`),
+    "Total: " + money(total()),
+    "Name: " + $("name").value.trim(),
+    $("address").value.trim() ? "Deliver to: " + $("address").value.trim() : "I will collect."
+  ].join("\n");
+  location.href = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+};
+
+(async () => {
+  try {
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const [a, b] = await Promise.all([
+      db.from("products").select("*").eq("active", true).order("name"),
+      db.from("store_settings").select("*").eq("id", 1).maybeSingle()
+    ]);
+    if (a.error || b.error) throw a.error || b.error;
+    products = a.data;
+    settings = b.data || {};
+    if (settings.banner_text) $("banner").textContent = settings.banner_text;
+    $("delivery").textContent = settings.delivery_info || "";
+    $("contact").textContent = [settings.phone, settings.email].filter(Boolean).join(" | ");
+    $("cat").innerHTML = `<option value="">All products</option><option value="*">Specials</option>` +
+      [...new Set(products.map(p => p.category))].sort().map(c => `<option>${esc(c)}</option>`).join("");
+    drawProducts();
+    drawCart();
+  } catch (err) {
+    $("status").textContent = "Products couldn't load: " + err.message;
+  }
+})();
+</script>
+</body>
+</html>
